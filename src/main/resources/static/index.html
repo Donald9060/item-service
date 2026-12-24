@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>商品管理</title>
+  <link rel="stylesheet" href="./css/element.css">
+  <link rel="stylesheet" href="./css/main.css">
+  <link rel="shortcut icon" href="favicon.ico" type="image/x-icon">
+</head>
+
+<body>
+<div id="app">
+  <h1>商品数据管理</h1>
+
+  <div class="toolbar">
+    <el-button type="primary" :icon="Plus" @click="beginAdd">新增商品</el-button>
+  </div>
+
+  <el-table
+    :data="items"
+    border
+    stripe
+    style="width: 100%"
+    @cell-click="handleCellClick"
+  >
+    <template v-for="h in headers" :key="h.prop">
+      <!-- 普通文本列 -->
+      <el-table-column
+        v-if="!['image', 'spec', 'stock', 'status'].includes(h.prop)"
+        :prop="h.prop"
+        :label="h.label"
+        :width="h.width"
+        :align="h.align"
+      ></el-table-column>
+      <!-- 库存列: 点击可快速修改 -->
+      <el-table-column
+        v-else-if="h.prop === 'stock'"
+        :prop="h.prop"
+        :label="h.label"
+        :width="h.width"
+        :align="h.align"
+      >
+        <template #default="{ row }">
+          <el-tooltip content="点击修改库存" placement="top">
+            <span class="stock-cell">{{ row.stock }}</span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+      <!-- 状态列 -->
+      <el-table-column
+        v-else-if="h.prop === 'status'"
+        :label="h.label"
+        :width="h.width"
+        :align="h.align"
+      >
+        <template #default="{ row }">
+          <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
+            {{ row.status === 1 ? '上架' : '下架' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <!-- 规格列: 解析 JSON 后逐行展示 -->
+      <el-table-column
+        v-else-if="h.prop === 'spec'"
+        :label="h.label"
+        :width="h.width"
+        :align="h.align"
+      >
+        <template #default="{ row }">
+          <div v-for="(v, k) in parseSpec(row.spec)" :key="k" class="spec-line">
+            {{ k }} : {{ v }}
+          </div>
+        </template>
+      </el-table-column>
+      <!-- 图片列 -->
+      <el-table-column
+        v-else
+        :label="h.label"
+        :width="h.width"
+        :align="h.align"
+      >
+        <template #default="{ row }">
+          <el-image class="thumb" :src="row.image" fit="fill"></el-image>
+        </template>
+      </el-table-column>
+    </template>
+
+    <!-- 操作列 -->
+    <el-table-column label="操作" align="center" :width="160" fixed="right">
+      <template #default="{ row }">
+        <el-button type="primary" plain circle size="small" :icon="Edit"
+                   @click="handleEdit(row)"></el-button>
+        <el-button type="danger" plain circle size="small" :icon="Delete"
+                   @click="handleDelete(row)"></el-button>
+        <el-tooltip v-if="row.status === 2" content="上架" placement="top">
+          <el-button type="success" plain circle size="small" :icon="Upload"
+                     @click="handleUp(row.id)"></el-button>
+        </el-tooltip>
+        <el-tooltip v-else content="下架" placement="top">
+          <el-button type="info" plain circle size="small" :icon="Download"
+                     @click="handleDown(row.id)"></el-button>
+        </el-tooltip>
+      </template>
+    </el-table-column>
+  </el-table>
+
+  <div class="pager">
+    <el-pagination
+      v-model:current-page="page"
+      background
+      :page-size="size"
+      :total="total"
+      layout="prev, pager, next"
+      @current-change="query"
+    ></el-pagination>
+  </div>
+
+  <!-- 新增 / 编辑商品 -->
+  <el-dialog v-model="formVisible" :title="isEdit ? '编辑商品' : '新增商品'" width="500px">
+    <el-form :model="item" label-width="100px" label-position="right">
+      <el-form-item label="商品名称">
+        <el-input v-model="item.name" autocomplete="off"></el-input>
+      </el-form-item>
+      <el-form-item label="商品标题">
+        <el-input v-model="item.title" autocomplete="off"></el-input>
+      </el-form-item>
+      <el-form-item label="商品分类">
+        <el-input v-model="item.category" autocomplete="off"></el-input>
+      </el-form-item>
+      <el-form-item label="商品品牌">
+        <el-input v-model="item.brand" autocomplete="off"></el-input>
+      </el-form-item>
+      <el-form-item label="商品价格 (分)">
+        <el-input v-model.number="item.price" autocomplete="off" placeholder="非负整数, 如 17900 表示 179.00 元"></el-input>
+      </el-form-item>
+      <el-form-item v-if="!isEdit" label="商品库存">
+        <el-input v-model.number="item.stock" autocomplete="off" placeholder="非负整数"></el-input>
+      </el-form-item>
+      <el-form-item label="商品规格">
+        <el-input v-model="item.spec" placeholder='JSON 格式, 如 {"颜色":"红","尺寸":"L"}'></el-input>
+      </el-form-item>
+      <el-form-item label="商品图片">
+        <el-input v-model="item.image" placeholder="图片 URL"></el-input>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="formVisible = false">取 消</el-button>
+      <el-button type="primary" @click="confirmEdit">确 定</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 修改库存 -->
+  <el-dialog v-model="stockFormVisible" title="修改库存" width="360px">
+    <el-form :model="item" label-width="80px" label-position="right">
+      <el-form-item label="库存">
+        <el-input v-model.number="item.stock" autocomplete="off"></el-input>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="stockFormVisible = false">取 消</el-button>
+      <el-button type="primary" @click="confirmStock">确 定</el-button>
+    </template>
+  </el-dialog>
+</div>
+
+<script src="./js/vue.js"></script>
+<script src="./js/axios.min.js"></script>
+<script src="./js/element.js"></script>
+<script src="./js/element-icons.js"></script>
+<script>
+  const { createApp, ref, onMounted } = Vue;
+  const { ElMessage, ElMessageBox } = ElementPlus;
+  const { Plus, Edit, Delete, Upload, Download } = ElementPlusIconsVue;
+
+  // 与后端同源部署, 使用相对路径; 请通过 http://localhost:8081 访问页面
+  axios.defaults.baseURL = '';
+  axios.defaults.timeout = 5000;
+
+  const PAGE_SIZE = 5;
+  const notify = (type, message) => ElMessage({ type, message });
+  const errorDetail = (e, fallback) => e?.response?.data?.detail || fallback;
+
+  createApp({
+    setup() {
+      // 列定义: name 不设宽度以自动填充剩余空间
+      const headers = [
+        { prop: 'id',       label: 'ID',       width: 80,  align: 'center' },
+        { prop: 'name',     label: '商品名称',              align: 'center' },
+        { prop: 'category', label: '分类',     width: 90,  align: 'center' },
+        { prop: 'brand',    label: '品牌',     width: 90,  align: 'center' },
+        { prop: 'price',    label: '价格 (分)', width: 100, align: 'center' },
+        { prop: 'stock',    label: '库存',     width: 85,  align: 'center' },
+        { prop: 'status',   label: '状态',     width: 75,  align: 'center' },
+        { prop: 'image',    label: '图片',     width: 80,  align: 'center' },
+        { prop: 'spec',     label: '规格',     width: 170, align: 'center' },
+      ];
+
+      // 响应式状态
+      const items = ref([]);
+      const total = ref(0);
+      const page = ref(1);
+      const size = PAGE_SIZE;
+      const formVisible = ref(false);
+      const stockFormVisible = ref(false);
+      const isEdit = ref(false);
+      const item = ref({});
+
+      // ---- 接口封装 ----
+      const api = {
+        list:   (p)       => axios.get('/item/list', { params: { page: p, size } }),
+        save:   (data)    => isEdit.value ? axios.put('/item', data) : axios.post('/item', data),
+        remove: (id)      => axios.delete(`/item/${id}`),
+        stock:  (data)    => axios.put('/item/stock', data),
+        status: (id, s)   => axios.put(`/item/status/${id}/${s}`),
+      };
+
+      // ---- 查询 ----
+      const query = async (p = 1) => {
+        page.value = p;
+        try {
+          const { data } = await api.list(p);
+          items.value = data.list ?? [];
+          total.value = data.total ?? 0;
+        } catch (e) {
+          notify('error', '查询商品列表失败');
+          console.error(e);
+        }
+      };
+
+      // 刷新当前页; 若当前页被删空且不是首页, 自动回退一页
+      const reload = async () => {
+        await query(page.value);
+        if (items.value.length === 0 && page.value > 1) {
+          await query(page.value - 1);
+        }
+      };
+
+      // ---- 新增 / 编辑 ----
+      const emptyItem = () => ({
+        name: '', title: '', category: '', brand: '', price: null, stock: null, spec: '', image: '',
+      });
+
+      const beginAdd = () => {
+        isEdit.value = false;
+        item.value = emptyItem();
+        formVisible.value = true;
+      };
+
+      const handleEdit = (row) => {
+        isEdit.value = true;
+        // 仅提取可编辑字段, 避免把 createTime/updateTime/status 回传给后端
+        item.value = {
+          id: row.id,
+          name: row.name,
+          title: row.title,
+          category: row.category,
+          brand: row.brand,
+          price: row.price,
+          spec: row.spec,
+          image: row.image,
+        };
+        formVisible.value = true;
+      };
+
+      const confirmEdit = async () => {
+        const action = isEdit.value ? '更新' : '新增';
+        const payload = { ...item.value };
+        if (payload.price === '') payload.price = null;
+        if (payload.stock === '') payload.stock = null;
+        try {
+          await api.save(payload);
+          notify('success', `${action}成功`);
+          formVisible.value = false;
+          reload();
+        } catch (e) {
+          notify('error', errorDetail(e, `${action}失败`));
+          console.error(e);
+        }
+      };
+
+      // ---- 删除 ----
+      const handleDelete = (row) => {
+        ElMessageBox.confirm('确认删除该商品吗? (逻辑删除, 删除后不再展示)', '提示', {
+          confirmButtonText: '确定',
+          cancelButtonText: '取消',
+          type: 'warning',
+        }).then(async () => {
+          try {
+            await api.remove(row.id);
+            notify('success', '删除成功');
+            reload();
+          } catch (e) {
+            notify('error', errorDetail(e, '删除失败'));
+            console.error(e);
+          }
+        }).catch(() => notify('info', '已取消删除'));
+      };
+
+      // ---- 库存 ----
+      const handleCellClick = (row, column) => {
+        if (column.property === 'stock') {
+          item.value = { id: row.id, stock: row.stock };
+          stockFormVisible.value = true;
+        }
+      };
+
+      const confirmStock = async () => {
+        const stockVal = item.value.stock;
+        if (stockVal === '' || stockVal === null || !Number.isInteger(stockVal) || stockVal < 0) {
+          notify('warning', '库存必须为非负整数');
+          return;
+        }
+        try {
+          await api.stock({ id: item.value.id, stock: stockVal });
+          notify('success', '更新库存成功');
+          stockFormVisible.value = false;
+          reload();
+        } catch (e) {
+          notify('error', errorDetail(e, '更新库存失败'));
+          console.error(e);
+        }
+      };
+
+      // ---- 上下架 ----
+      const updateStatus = async (id, status) => {
+        const action = status === 1 ? '上架' : '下架';
+        try {
+          await api.status(id, status);
+          notify('success', `${action}成功`);
+          reload();
+        } catch (e) {
+          notify('error', errorDetail(e, `${action}失败`));
+          console.error(e);
+        }
+      };
+      const handleUp   = (id) => updateStatus(id, 1);
+      const handleDown = (id) => updateStatus(id, 2);
+
+      // ---- 工具 ----
+      const parseSpec = (str) => {
+        try { return str ? JSON.parse(str) : {}; }
+        catch { return {}; }
+      };
+
+      onMounted(() => {
+        if (location.protocol === 'file:') {
+          notify('warning', '请通过 http://localhost:8081 访问管理页面');
+          return;
+        }
+        query(1);
+      });
+
+      return {
+        // 图标
+        Plus, Edit, Delete, Upload, Download,
+        // 状态
+        headers, items, total, page, size,
+        formVisible, stockFormVisible, isEdit, item,
+        // 方法
+        query, beginAdd, handleEdit, confirmEdit, handleDelete,
+        handleCellClick, confirmStock, handleUp, handleDown, parseSpec,
+      };
+    },
+  })
+    .use(ElementPlus)
+    .mount('#app');
+</script>
+</body>
+</html>
