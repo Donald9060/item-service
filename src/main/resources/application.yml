@@ -1,0 +1,47 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: item-service
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/db?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: root
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 127.0.0.1
+mybatis-plus:
+  type-aliases-package: org.example.item.pojo
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      update-strategy: not_null
+      id-type: auto
+logging:
+  level:
+    org.example: debug
+    io.debezium: info
+  pattern:
+    dateformat: HH:mm:ss.SSS
+debezium:
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: root
+  # MySQL 复制 server-id, 需在所有 binlog 订阅者中唯一;
+  # 多实例部署时用环境变量 DEBEZIUM_SERVER_ID 或 -Ddebezium.server-id=xxx 覆盖
+  # 否则两个实例共用同一 server-id 会被 MySQL 踢掉其中一个复制连接, 缓存同步静默失效
+  server-id: ${DEBEZIUM_SERVER_ID:8081}
+  # 主题前缀, 嵌入式模式下仅用于命名, 不会真正发送到 Kafka
+  topic-prefix: item_cdc
+  db-include: db
+  # 监听商品表与库存表, 库存变更也需同步缓存
+  table-include: db.tb_item,db.tb_item_stock
+  # 偏移量与 schema 历史文件, 重启后从上次位置继续消费 binlog;
+  # 多实例部署时用 DEBEZIUM_DATA_DIR 指定独立目录, 避免偏移量互相覆盖
+  offset-file: ${DEBEZIUM_DATA_DIR:debezium-data}/offsets.dat
+  schema-history-file: ${DEBEZIUM_DATA_DIR:debezium-data}/history.dat
+  # 不做数据快照 (RedisHandler 启动时已预热), 仅监听后续变更, 与原 Canal 行为一致
+  snapshot-mode: no_data
